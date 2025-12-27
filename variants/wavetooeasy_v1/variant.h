@@ -33,48 +33,50 @@
 #endif
 
 #ifdef __cplusplus
-extern "C"{
+extern "C"
+{
 #endif // __cplusplus
 
-#define PINS_COUNT 			19
-#define NUM_DIGITAL_PINS 	19
-#define NUM_ANALOG_INPUTS 	0
-#define NUM_IRQ_PINS			16
-#define NUM_MAX_EXT_IRQ		16
+#define PINS_COUNT 20
+#define NUM_DIGITAL_PINS 19
+#define NUM_ANALOG_INPUTS 1
+#define NUM_IRQ_PINS 16
+#define NUM_MAX_EXT_IRQ 16
 
-#define digitalPinToPort(P)        ( g_APinDescription[P].pin_port )
-#define digitalPinToBitMask(P)     ( g_APinDescription[P].pin_mask )
-#define portOutputRegister(port)   ( &(port->ODR) )
-#define portInputRegister(port)    ( &(port->IDR) )
-#define digitalPinHasPWM(P)        ( g_APinDescription[P].timer != NULL )
+#define digitalPinToPort(P) (g_APinDescription[P].pin_port)
+#define digitalPinToBitMask(P) (g_APinDescription[P].pin_mask)
+#define portOutputRegister(port) (&(port->ODR))
+#define portInputRegister(port) (&(port->IDR))
+#define digitalPinHasPWM(P) (g_APinDescription[P].timer != NULL)
 
-static const uint8_t CHANNEL1	= 0;
-static const uint8_t CHANNEL2 	= 1;
-static const uint8_t CHANNEL3 	= 2;
-static const uint8_t CHANNEL4 	= 3;
-static const uint8_t CHANNEL5 	= 4;
-static const uint8_t CHANNEL6 	= 5;
-static const uint8_t CHANNEL7 	= 6;
-static const uint8_t CHANNEL8 	= 7;
-static const uint8_t CHANNEL9 	= 8;
-static const uint8_t CHANNEL10 	= 9;
-static const uint8_t CHANNEL11 	= 10;
-static const uint8_t CHANNEL12 	= 11;
-static const uint8_t CHANNEL13 	= 12;
-static const uint8_t CHANNEL14 	= 13;
-static const uint8_t CHANNEL15 	= 14;
-static const uint8_t CHANNEL16 	= 15;
-static const uint8_t LATCH 		= 16;
-static const uint8_t LED1 		= 17;
-static const uint8_t LED2 		= 18;
+    static const uint8_t CHANNEL1 = 0;
+    static const uint8_t CHANNEL2 = 1;
+    static const uint8_t CHANNEL3 = 2;
+    static const uint8_t CHANNEL4 = 3;
+    static const uint8_t CHANNEL5 = 4;
+    static const uint8_t CHANNEL6 = 5;
+    static const uint8_t CHANNEL7 = 6;
+    static const uint8_t CHANNEL8 = 7;
+    static const uint8_t CHANNEL9 = 8;
+    static const uint8_t CHANNEL10 = 9;
+    static const uint8_t CHANNEL11 = 10;
+    static const uint8_t CHANNEL12 = 11;
+    static const uint8_t CHANNEL13 = 12;
+    static const uint8_t CHANNEL14 = 13;
+    static const uint8_t CHANNEL15 = 14;
+    static const uint8_t CHANNEL16 = 15;
+    static const uint8_t LATCH = 16;
+    static const uint8_t LED1 = 17;
+    static const uint8_t LED2 = 18;
+    static const uint8_t A10 = 19;
 
-#define VARIANT_PRIO_UART			0
-#define VARIANT_PRIO_I2S_DMA			1
-#define VARIANT_PRIO_SDIO			2
-#define VARIANT_PRIO_SYSTICK			4
-#define VARIANT_PRIO_ST				6
-#define VARIANT_PRIO_USER_EXTI		10
-#define VARIANT_PRIO_PENDSV			255
+#define VARIANT_PRIO_UART 0
+#define VARIANT_PRIO_I2S_DMA 1
+#define VARIANT_PRIO_SDIO 2
+#define VARIANT_PRIO_SYSTICK 4
+#define VARIANT_PRIO_ST 6
+#define VARIANT_PRIO_USER_EXTI 10
+#define VARIANT_PRIO_PENDSV 255
 
 #ifdef __cplusplus
 }
