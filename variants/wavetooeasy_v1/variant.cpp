@@ -115,9 +115,35 @@ static inline void initClocks()
     RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA | RCC_AHB1Periph_GPIOB | RCC_AHB1Periph_GPIOC | RCC_AHB1Periph_GPIOD, ENABLE);
 }
 
+// The bootloader sets the programming bit of the flash memory (PG) for each
+// word it writes and never clears it.
+// The following is based on HAL_FLASH_Unlock()
+static void endFlashProgramming()
+{
+    const uint32_t operations = FLASH_CR_PG | FLASH_CR_SER | FLASH_CR_MER;
+
+    if ((FLASH->CR & operations) == 0)
+        return;
+
+    while (FLASH->SR & FLASH_SR_BSY)
+        ;
+
+    if (FLASH->CR & FLASH_CR_LOCK)
+    {
+        FLASH->KEYR = 0x45670123;
+        FLASH->KEYR = 0xCDEF89AB;
+    }
+
+    FLASH->CR &= ~operations;
+    FLASH->CR |= FLASH_CR_LOCK;
+}
+
 void init(void)
 {
 #if WITH_BOOTLOADER
+    // Before anything has a chance to write where it should not
+    endFlashProgramming();
+
 // SystemInit() was already called by the bootloader, so...
 // Initialize FPU (usually done by SystemInit())
 #if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
