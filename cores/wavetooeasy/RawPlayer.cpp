@@ -24,27 +24,36 @@
 
 ***************************************************************************/
 
-#include "AudioManager.h"
 #include "RawPlayer.h"
-#include <string.h>
+#include "AudioManager.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-extern "C" uint32_t micros( void ) ;
+extern "C" uint32_t micros(void);
+
+#define SD_SECTOR_SIZE 512
+#define RING_GRANULARITY (2 * SD_SECTOR_SIZE)
+
+// The SD driver uses its fastest DMA mode for 16-byte aligned buffers
+#define RING_ALIGNMENT 16
 
 RawPlayer::RawPlayer()
 {
-	play_mode = PlayModeNormal;
-	header_size = 0;
-	update_requested = false;
-	samples_end = samples_data = samples_alloc = NULL;
-	read_ptr = write_ptr = NULL;
-	samples_available = 0;
-	total_samples = 0;
-	alloc_size = 0;
-	update_threshold = 0;
-	preloaded = false;
-	read_time = max_read_time = 0;
+    play_mode = PlayModeNormal;
+    header_size = 0;
+    update_requested = false;
+    samples_end = samples_data = samples_alloc = NULL;
+    read_ptr = write_ptr = NULL;
+    samples_available = 0;
+    total_samples = 0;
+    alloc_size = 0;
+    update_threshold = 0;
+    preloaded = false;
+    read_time = max_read_time = 0;
+    ring_size = 0;
+    wrap_room = 0;
+    sector_aligned = false;
 }
 
 RawPlayer::~RawPlayer()
@@ -53,230 +62,279 @@ RawPlayer::~RawPlayer()
 
 bool RawPlayer::begin(uint32_t fs, uint8_t bps, bool mono, uint32_t hdrsize)
 {
-	// Remember the header size
-	header_size = hdrsize;
+    // Remember the header size
+    header_size = hdrsize;
 
-	// sample_size is calculated in here
-	AudioSource::begin(fs, bps, mono);
+    // sample_size is calculated in here
+    AudioSource::begin(fs, bps, mono);
 
-	// Allocate circular buffer
-	return allocate();
+    // Allocate circular buffer
+    return allocate();
 }
 
 bool RawPlayer::allocate()
 {
-	// TBD: get a proper buffer size
-	uint32_t samples = Audio.getOutputSamples() * 20;
-	uint32_t new_size = samples * sample_size;
+    if (sample_size == 0)
+    {
+        return false;
+    }
 
-	if (samples_alloc)
-	{
-		// Check if the requested size can fit in the buffer we have
-		if (new_size > alloc_size)
-			// It won't
-			deallocate();
-	}
+    uint32_t new_ring_size = Audio.getOutputSamples() * 20 * sample_size;
 
-	if (!samples_alloc)
-	{
-		samples_alloc = (uint8_t*) malloc(new_size + 4);
-		if (!samples_alloc)
-			return false;
+    // Round to the nearest KiB (RING_GRANULARITY)
+    uint32_t aligned_ring = ((new_ring_size + RING_GRANULARITY / 2) / RING_GRANULARITY) * RING_GRANULARITY;
+    if (!aligned_ring)
+    {
+        aligned_ring = RING_GRANULARITY;
+    }
 
-		alloc_size = new_size;
-		total_samples = samples;
+    sector_aligned = ((header_size % SD_SECTOR_SIZE) % sample_size) == 0 && (aligned_ring % (2 * sample_size)) == 0;
 
-		// Check alignment
-		samples_data = samples_alloc;
-		if ((uint32_t) samples_data & 0x03)
-			samples_data += (4 - ((uint32_t) samples_alloc & 0x03));
+    if (sector_aligned)
+    {
+        new_ring_size = aligned_ring;
+    }
 
-		samples_end = samples_data + samples * sample_size;
-	}
+    const uint32_t new_room = Audio.getOutputSamples() * sample_size;
+    const uint32_t new_size = new_ring_size + new_room;
 
-	read_ptr = write_ptr = samples_data;
-	samples_available = 0;
-	update_threshold = total_samples / 2;
-	return true;
+    if (samples_alloc)
+    {
+        // Check if the requested size can fit in the buffer we have
+        if (new_size > alloc_size)
+            // It won't
+            deallocate();
+    }
+
+    if (!samples_alloc)
+    {
+        samples_alloc = (uint8_t*)malloc(new_size + RING_ALIGNMENT - 1);
+
+        if (!samples_alloc)
+            return false;
+
+        alloc_size = new_size;
+
+        // Check alignment
+        samples_data = samples_alloc;
+        if ((uintptr_t)samples_data & (RING_ALIGNMENT - 1))
+        {
+            samples_data += RING_ALIGNMENT - ((uintptr_t)samples_data & (RING_ALIGNMENT - 1));
+        }
+    }
+
+    ring_size = new_ring_size;
+    wrap_room = alloc_size - ring_size;
+    total_samples = ring_size / sample_size;
+    samples_end = samples_data + ring_size;
+
+    read_ptr = write_ptr = samples_data;
+    samples_available = 0;
+    update_threshold = total_samples / 2;
+    return true;
 }
 
 void RawPlayer::end()
 {
-	stop();
-	if (audio_file.isOpened())
-		audio_file.close();
-	deallocate();
+    stop();
+    if (audio_file.isOpened())
+        audio_file.close();
+    deallocate();
 }
 
 uint32_t RawPlayer::getSamplesLeft()
 {
-	return samples_available;
+    return samples_available;
 }
 
 UpdateResult RawPlayer::update(AudioFileHelper* file)
 {
-	if (samples_available > update_threshold)
-		return SourceUpdated;
+    if (samples_available > update_threshold)
+        return SourceUpdated;
 
-	// Read from file
-	uint32_t time = micros();
-	uint32_t read = file->fillBuffer(write_ptr, update_threshold);
-	if ((read != update_threshold) && !file->eofReached())
-		// Something went wrong
-		return UpdateError;
-	read_time = micros() - time;
+    // Read from file
+    uint32_t time = micros();
+    uint32_t read = file->fillBuffer(write_ptr, update_threshold);
+    if ((read != update_threshold) && !file->eofReached())
+        // Something went wrong
+        return UpdateError;
+    read_time = micros() - time;
 
-	if (read_time > max_read_time)
-		max_read_time = read_time;
+    if (read_time > max_read_time)
+        max_read_time = read_time;
 
-	// Update write pointer
-	write_ptr += read * sample_size;
-	if (write_ptr == samples_end)
-		write_ptr = samples_data;
+    // Update write pointer
+    write_ptr += read * sample_size;
+    if (write_ptr == samples_end)
+        write_ptr = samples_data;
 
-	// Make samples available right away
-	__disable_irq();
-	samples_available += read;
-	__enable_irq();
+    // Make samples available right away
+    __disable_irq();
+    samples_available += read;
+    __enable_irq();
 
-	updates_done++;
+    updates_done++;
 
-	return SourceUpdated;
+    return SourceUpdated;
 }
 
 UpdateResult RawPlayer::update()
 {
-	// Check if we have reached EOF
-	if (!samples_available && audio_file.eofReached())
-		// Return SourceRemove so Audio can remove this AudioSource from the list.
-		return SourceRemove;
+    // Check if we have reached EOF
+    if (!samples_available && audio_file.eofReached())
+        // Return SourceRemove so Audio can remove this AudioSource from the list.
+        return SourceRemove;
 
-	return update(&audio_file);
+    return update(&audio_file);
 }
 
 bool RawPlayer::refill(AudioFileHelper* file)
 {
-	write_ptr = read_ptr = samples_data;
-	samples_available = 0;
+    write_ptr = read_ptr = samples_data;
+    samples_available = 0;
 
-	if (!file->rewind())
-		return false;
+    if (!file->rewind())
+        return false;
 
-	uint32_t read_samples = file->fillBuffer(samples_data, total_samples);
+    uint32_t read_samples = file->fillBuffer(samples_data, total_samples);
 
-	if (!read_samples)
-		return false;
+    if (!read_samples)
+        return false;
 
-	samples_available = read_samples;
-	return true;
+    samples_available = read_samples;
+    return true;
 }
 
 bool RawPlayer::refill()
 {
-	if (refill(&audio_file))
-		return true;
+    if (refill(&audio_file))
+        return true;
 
-	return false;
+    return false;
 }
 
 bool RawPlayer::doPlay(PlayMode mode)
 {
-	updates_done = 0;
-	max_read_time = 0;
+    updates_done = 0;
+    max_read_time = 0;
 
-	play_mode = mode;
+    play_mode = mode;
 
-	if (!preloaded)
-	{
-		if (!refill())
-			return false;
-	}
+    if (!preloaded)
+    {
+        if (!refill())
+            return false;
+    }
 
-	if (!Audio.addSource(this))
-	{
-		stop();
-		return false;
-	}
+    if (!Audio.addSource(this))
+    {
+        stop();
+        return false;
+    }
 
-	status = AudioSourcePlaying;
+    status = AudioSourcePlaying;
 
-	if (play_mode == PlayModeBlocking)
-		while (playing());
+    if (play_mode == PlayModeBlocking)
+        while (playing())
+            ;
 
-	return true;
+    return true;
 }
 
 bool RawPlayer::play(const char* filename, PlayMode mode)
 {
-	if (status != AudioSourceStopped)
-		stop();
+    if (status != AudioSourceStopped)
+        stop();
 
-	audio_file.close();
+    audio_file.close();
 
-	if (!audio_file.openRaw(filename, sample_size, header_size, mode == PlayModeLoop))
-		return false;
+    if (!audio_file.openRaw(filename, sample_size, header_size, mode == PlayModeLoop))
+        return false;
 
-	return doPlay(mode);
+    return doPlay(mode);
 }
 
 bool RawPlayer::replay()
 {
-	if (status == AudioSourceStopped)
-		return false;
+    if (status == AudioSourceStopped)
+        return false;
 
-	if (!audio_file.rewind())
-		return false;
+    if (!audio_file.rewind())
+        return false;
 
-	if (samples_available == 0)
-		return refill();
+    if (samples_available == 0)
+        return refill();
 
-	return true;
+    return true;
 }
 
 bool RawPlayer::stop()
 {
-	status = AudioSourceStopped;
-	Audio.removeSource(this);
-	return true;
+    status = AudioSourceStopped;
+    Audio.removeSource(this);
+    return true;
 }
 
 uint32_t RawPlayer::mixingStarts(uint32_t samples)
 {
-	if (samples_available < samples)
-		samples = samples_available;
+    if (samples_available < samples)
+        samples = samples_available;
 
-	changeVolume(read_ptr, samples);
-	return samples;
+    // The mixer reads this run linearly from read_ptr. When the run wraps,
+    // copy its tail from the start of the buffer to the room kept after the
+    // end, so the run is contiguous.
+    const uint32_t contiguous = (samples_end - read_ptr) / sample_size;
+    if (samples > contiguous)
+    {
+        uint32_t wrapped = samples - contiguous;
+        const uint32_t room = wrap_room / sample_size;
+
+        if (wrapped > room)
+        {
+            wrapped = room;
+            samples = contiguous + wrapped;
+        }
+
+        memcpy(samples_end, samples_data, wrapped * sample_size);
+    }
+
+
+    changeVolume(read_ptr, samples);
+    return samples;
 }
 
 void RawPlayer::mixingEnded(uint32_t samples)
 {
-	read_ptr += samples * sample_size;
-	if (read_ptr == samples_end)
-		read_ptr = samples_data;
+    read_ptr += samples * sample_size;
+    if (read_ptr >= samples_end)
+    {
+        read_ptr -= ring_size;
+    }
 
-	samples_available -= samples;
+    samples_available -= samples;
 
-	if (!samples_available && audio_file.eofReached())
-		stop();
-	else if (samples_available <= update_threshold)
-		Audio.triggerUpdate();
+    if (!samples_available && audio_file.eofReached())
+        stop();
+    else if (samples_available <= update_threshold)
+        Audio.triggerUpdate();
 }
 
 void RawPlayer::dump(UARTClass* serial)
 {
-	if (playing()) serial->print("[P] ");
-	else serial->print("[S] ");
+    if (playing())
+        serial->print("[P] ");
+    else
+        serial->print("[S] ");
 
-	serial->print(updates_done);
-	serial->print("\t");
+    serial->print(updates_done);
+    serial->print("\t");
 
-	serial->print(samples_available);
-	serial->print("/");
-	serial->print(total_samples);
+    serial->print(samples_available);
+    serial->print("/");
+    serial->print(total_samples);
 
-	serial->print("\t");
-	serial->print(read_time);
-	serial->print("-");
-	serial->println(max_read_time);
+    serial->print("\t");
+    serial->print(read_time);
+    serial->print("-");
+    serial->println(max_read_time);
 }

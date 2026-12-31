@@ -27,78 +27,91 @@
 #ifndef __RAWPLAYER_H__
 #define __RAWPLAYER_H__
 
-#include <stm32f4xx.h>
-#include <ff.h>
-#include "AudioSource.h"
 #include "AudioFileHelper.h"
+#include "AudioSource.h"
+#include "CompTimeHelpers.hpp"
 #include "UARTClass.h"
+#include <cstddef>
+#include <ff.h>
+#include <stm32f4xx.h>
 
 enum PlayMode
 {
-	PlayModeNormal = 0,
-	PlayModeLoop,
-	PlayModeBlocking
+    PlayModeNormal = 0,
+    PlayModeLoop,
+    PlayModeBlocking
 };
 
 class RawPlayer : public AudioSource
 {
 public:
-	RawPlayer();
-	~RawPlayer();
+    RawPlayer();
+    ~RawPlayer();
 
-	bool begin(uint32_t fs, uint8_t bps, bool mono, uint32_t hdrsize);
-	void end();
-	bool play(const char* filename, PlayMode mode = PlayModeNormal);
-	// bool playRandom(const char* filename, const char* ext, uint32_t min, uint32_t max, PlayMode mode = PlayModeNormal);
-	bool replay();
-	bool stop();
-	char* getFileName();
-	UpdateResult update();
-	uint32_t getSamplesLeft();
-	uint32_t duration() { return audio_file.getDuration(); }
-	inline void* getSamplesPtr() { return read_ptr;	}
-	void dump(UARTClass* serial);
+    bool begin(uint32_t fs, uint8_t bps, bool mono, uint32_t hdrsize);
+    void end();
+    bool play(const char* filename, PlayMode mode = PlayModeNormal);
+    // bool playRandom(const char* filename, const char* ext, uint32_t min, uint32_t max, PlayMode mode = PlayModeNormal);
+    bool replay();
+    bool stop();
+    char* getFileName();
+    UpdateResult update();
+    uint32_t getSamplesLeft();
+    uint32_t duration()
+    {
+        return audio_file.getDuration();
+    }
+    inline void* getSamplesPtr()
+    {
+        return read_ptr;
+    }
+    void dump(UARTClass* serial);
 
 protected:
+    bool doPlay(PlayMode mode);
+    uint32_t mixingStarts(uint32_t samples);
+    void mixingEnded(uint32_t samples);
+    bool refill();
+    bool refill(AudioFileHelper* file);
+    UpdateResult update(AudioFileHelper* file);
 
-	bool doPlay(PlayMode mode);
-	uint32_t mixingStarts(uint32_t samples);
-	void mixingEnded(uint32_t samples);
-	bool refill();
-	bool refill(AudioFileHelper* file);
-	UpdateResult update(AudioFileHelper* file);
+    AudioFileHelper audio_file;
+    PlayMode play_mode;
+    uint32_t header_size;
+    bool update_requested;
+    bool preloaded;
 
-	AudioFileHelper audio_file;
-	PlayMode play_mode;
-	uint32_t header_size;
-	bool update_requested;
-	bool preloaded;
+    bool allocate();
+    void deallocate()
+    {
+        if (samples_alloc)
+        {
+            free(samples_alloc);
+        }
+        samples_data = samples_alloc = nullptr;
+        read_ptr = write_ptr = nullptr;
+        samples_available = 0;
+        total_samples = 0;
+        alloc_size = 0;
+        ring_size = 0;
+        wrap_room = 0;
+    }
 
-	bool allocate();
-	void deallocate()
-	{
-		if (samples_alloc)
-			free(samples_alloc);
-
-		samples_data = samples_alloc = NULL;
-		read_ptr = write_ptr = NULL;
-		samples_available = 0;
-		total_samples = 0;
-		alloc_size = 0;
-	}
-
-	uint8_t* samples_data;
-	uint8_t* samples_end;
-	uint8_t* samples_alloc;
-	uint8_t* read_ptr;
-	uint8_t* write_ptr;
-	volatile uint32_t samples_available;
-	uint32_t updates_done;
-	uint32_t total_samples;
-	uint32_t alloc_size;
-	uint32_t update_threshold;
-	uint32_t read_time;
-	uint32_t max_read_time;
+    uint8_t* samples_data;
+    uint8_t* samples_end;
+    uint8_t* samples_alloc;
+    uint8_t* read_ptr;
+    uint8_t* write_ptr;
+    volatile uint32_t samples_available;
+    uint32_t updates_done;
+    uint32_t total_samples;
+    uint32_t alloc_size;
+    uint32_t update_threshold;
+    uint32_t read_time;
+    uint32_t max_read_time;
+    uint32_t ring_size;
+    uint32_t wrap_room;
+    bool sector_aligned; // the file is read in whole SD sectors
 };
 
 #endif /* __RAWPLAYER_H__ */
