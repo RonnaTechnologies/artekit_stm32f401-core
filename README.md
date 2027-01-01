@@ -1,5 +1,7 @@
 # Artekit STM32F401 Core Files
 
+[![Build bootloader](https://github.com/RonnaTechnologies/artekit_stm32f401-core/actions/workflows/bootloader.yml/badge.svg)](https://github.com/RonnaTechnologies/artekit_stm32f401-core/actions/workflows/bootloader.yml)
+
 This repository contains the core files for the Arduino IDE supporting Artekit boards based on the STmicroelectronics STM32F401.
 
 The currently supported boards are the [Artekit PropBoard](https://www.artekit.eu/products/devboards/propboard/) and the [Artekit WaveTooEasy](https://www.artekit.eu/products/devboards/wavetooeasy/) boards
